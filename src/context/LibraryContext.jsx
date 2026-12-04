@@ -44,6 +44,7 @@ const getSavedDriveClientId = () => {
 };
 
 const getDriveIdentity = () => window.google?.accounts?.oauth2;
+const hasDesktopDriveAuth = () => typeof window.mangaShelfDesktop?.connectGoogleDrive === 'function';
 
 const fetchDriveJson = async (url, accessToken, options = {}) => {
   const response = await fetch(url, {
@@ -78,7 +79,7 @@ export const LibraryProvider = ({ children }) => {
   const [driveClientId, setDriveClientId] = useState(getSavedDriveClientId);
   const [driveAccessToken, setDriveAccessToken] = useState('');
   const [driveTokenExpiresAt, setDriveTokenExpiresAt] = useState(0);
-  const [driveIdentityReady, setDriveIdentityReady] = useState(Boolean(getDriveIdentity()));
+  const [driveIdentityReady, setDriveIdentityReady] = useState(Boolean(getDriveIdentity() || hasDesktopDriveAuth()));
   const [storageReady, setStorageReady] = useState(false);
   const [draftSavedAt, setDraftSavedAt] = useState('');
   const [draftStorageMode, setDraftStorageMode] = useState('local');
@@ -265,7 +266,7 @@ export const LibraryProvider = ({ children }) => {
   useEffect(() => {
     if (driveIdentityReady) return undefined;
     const interval = window.setInterval(() => {
-      if (getDriveIdentity()) setDriveIdentityReady(true);
+      if (getDriveIdentity() || hasDesktopDriveAuth()) setDriveIdentityReady(true);
     }, 200);
     const timeout = window.setTimeout(() => window.clearInterval(interval), 15000);
     return () => {
@@ -380,6 +381,15 @@ export const LibraryProvider = ({ children }) => {
     const clientId = clientIdOverride?.trim() || driveClientId;
     if (!clientId) throw new Error('Informe o Client ID OAuth do Google antes de conectar o Drive.');
     const oauth = getDriveIdentity();
+
+    if (hasDesktopDriveAuth()) {
+      return window.mangaShelfDesktop.connectGoogleDrive(clientId).then(result => {
+        if (!result?.accessToken) throw new Error('O Google não retornou um token de acesso ao Drive.');
+        setDriveAccessToken(result.accessToken);
+        setDriveTokenExpiresAt(Date.now() + Number(result.expiresIn || 3600) * 1000);
+        return true;
+      });
+    }
     if (!oauth) throw new Error('O serviço de login do Google ainda está carregando. Aguarde alguns segundos e tente novamente.');
 
     return new Promise((resolve, reject) => {
