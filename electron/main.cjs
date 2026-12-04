@@ -1,4 +1,5 @@
 const { app, BrowserWindow, shell, ipcMain } = require('electron');
+const crypto = require('node:crypto');
 const { autoUpdater } = require('electron-updater');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -123,6 +124,104 @@ const startLocalServer = () => new Promise((resolve, reject) => {
   server.listen(APP_PORT, APP_HOST, () => resolve(server));
 });
 
+const authorizeGoogleDrive = clientId => new Promise((resolve, reject) => {
+  const verifier = crypto.randomBytes(32).toString('base64url');
+  const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
+  const state = crypto.randomBytes(32).toString('base64url');
+  let timeout;
+  let settled = false;
+  let redirectUri = '';
+
+  const server = http.createServer(async (request, response) => {
+    const callbackUrl = new URL(request.url || '/', 'http://127.0.0.1');
+    if (request.method !== 'GET' || callbackUrl.pathname !== '/') {
+      response.writeHead(404);
+      response.end();
+      return;
+    }
+    if (callbackUrl.searchParams.get('state') !== state) {
+      response.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+      response.end('Resposta OAuth inválida. Volte ao MangaShelf e tente novamente.');
+      return;
+    }
+
+    const oauthError = callbackUrl.searchParams.get('error');
+    const code = callbackUrl.searchParams.get('code');
+    response.writeHead(200, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store'
+    });
+    response.end('<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>MangaShelf</title><body><p>Autorização concluída. Volte ao MangaShelf.</p></body></html>');
+
+    if (oauthError) {
+      finish(new Error(callbackUrl.searchParams.get('error_description') || 'O Google não autorizou o acesso ao Drive.'));
+      return;
+    }
+    if (!code) {
+      finish(new Error('O Google não retornou o código de autorização.'));
+      return;
+    }
+
+    try {
+      const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          client_id: clientId,
+          code,
+          code_verifier: verifier,
+          grant_type: 'authorization_code',
+          redirect_uri: redirectUri
+        })
+      });
+      const tokenData = await tokenResponse.json();
+      if (!tokenResponse.ok || !tokenData.access_token) {
+        throw new Error(tokenData.error_description || 'O Google não conseguiu concluir a autorização do Drive.');
+      }
+      finish(null, {
+        accessToken: tokenData.access_token,
+        expiresIn: Number(tokenData.expires_in) || 3600
+      });
+    } catch (error) {
+      finish(error);
+    }
+  });
+
+  const finish = (error, result) => {
+    if (settled) return;
+    settled = true;
+    if (timeout) clearTimeout(timeout);
+    if (server.listening) server.close();
+    if (error) reject(error);
+    else resolve(result);
+  };
+
+  server.once('error', finish);
+  server.listen(0, APP_HOST, async () => {
+    const address = server.address();
+    redirectUri = `http://${APP_HOST}:${address.port}`;
+    timeout = setTimeout(() => finish(new Error('A autorização expirou. Volte ao MangaShelf e tente novamente.')), 180000);
+
+    const authorizationUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+    authorizationUrl.search = new URLSearchParams({
+      client_id: clientId,
+      redirect_uri: redirectUri,
+      response_type: 'code',
+      scope: 'https://www.googleapis.com/auth/drive.appdata',
+      code_challenge: challenge,
+      code_challenge_method: 'S256',
+      state,
+      prompt: 'consent'
+    }).toString();
+
+    try {
+      await shell.openExternal(authorizationUrl.toString());
+    } catch {
+      finish(new Error('Não foi possível abrir o navegador padrão para autorizar o Google Drive.'));
+    }
+  });
+});
+
 const createWindow = async () => {
   let appServer = null;
   const isDev = process.argv.includes('--dev');
@@ -187,6 +286,22 @@ const createWindow = async () => {
 const sendUpdateStatus = status => {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('mangashelf:update-status', status);
 };
+
+ipcMain.handle('mangashelf:connect-google-drive', async (event, clientId) => {
+  const senderUrl = event.senderFrame?.url;
+  let senderOrigin = '';
+  try {
+    senderOrigin = new URL(senderUrl).origin;
+  } catch {
+    throw new Error('A tela do MangaShelf não pôde ser verificada.');
+  }
+  const allowedOrigins = new Set([`http://${APP_HOST}:${APP_PORT}`, 'http://127.0.0.1:5173']);
+  if (!allowedOrigins.has(senderOrigin)) throw new Error('Esta tela não pode iniciar a autorização do Google Drive.');
+  if (typeof clientId !== 'string' || !clientId.trim().endsWith('.apps.googleusercontent.com')) {
+    throw new Error('Informe um Client ID OAuth válido do tipo Aplicativo para computador.');
+  }
+  return authorizeGoogleDrive(clientId.trim());
+});
 
 ipcMain.handle('mangashelf:app-version', () => app.getVersion());
 ipcMain.handle('mangashelf:check-updates', async () => {
