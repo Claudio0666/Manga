@@ -17,6 +17,7 @@ const AccountModal = ({ isOpen, onClose }) => {
   const [clientId, setClientId] = useState(driveClientId);
   const [loading, setLoading] = useState(false);
   const [feedback, setFeedback] = useState(null);
+  const isDesktop = typeof window.mangaShelfDesktop?.connectGoogleDrive === 'function';
 
   useEffect(() => setClientId(driveClientId), [driveClientId]);
 
@@ -148,16 +149,18 @@ const AccountModal = ({ isOpen, onClose }) => {
                   {loading ? 'Conectando…' : !driveIdentityReady ? 'Carregando Google…' : 'Conectar Google Drive'}
                   {!loading && driveIdentityReady && <span aria-hidden="true">→</span>}
                 </button>
-                <p className="drive-setup-note">Precisa de um Client ID OAuth do tipo Aplicativo da Web, com o Google Drive API ativado e este domínio cadastrado como origem autorizada.</p>
+                <p className="drive-setup-note">{isDesktop
+                  ? 'No app para computador, use um Client ID OAuth do tipo Aplicativo para computador e ative a Google Drive API.'
+                  : 'Precisa de um Client ID OAuth do tipo Aplicativo da Web, com a Google Drive API ativada e este domínio cadastrado como origem autorizada.'}</p>
                 <details className="auth-advanced-settings drive-help">
                   <summary>Como configurar o acesso ao Drive</summary>
                   <ol>
-                    <li>Crie um ID de cliente OAuth para aplicativo Web no Google Cloud.</li>
-                    <li>Ative a Google Drive API e cadastre a origem deste app nos domínios autorizados.</li>
+                    <li>Crie um ID de cliente OAuth para {isDesktop ? 'aplicativo para computador' : 'aplicativo Web'} no Google Cloud.</li>
+                    <li>Ative a Google Drive API{isDesktop ? '.' : ' e cadastre a origem deste app nos domínios autorizados.'}</li>
                     <li>Use o Client ID acima. O acesso solicitado é restrito aos dados do MangaShelf no Drive.</li>
                   </ol>
                   <p className="drive-doc-links">
-                    <a href="https://developers.google.com/identity/oauth2/web/guides/get-google-api-clientid" target="_blank" rel="noreferrer">Guia para criar o Client ID</a>
+                    <a href={isDesktop ? 'https://developers.google.com/identity/protocols/oauth2/native-app' : 'https://developers.google.com/identity/oauth2/web/guides/get-google-api-clientid'} target="_blank" rel="noreferrer">Guia para criar o Client ID</a>
                     <a href="https://console.cloud.google.com/apis/library/drive.googleapis.com" target="_blank" rel="noreferrer">Ativar Google Drive API</a>
                   </p>
                 </details>
@@ -166,7 +169,9 @@ const AccountModal = ({ isOpen, onClose }) => {
 
             {feedback && <div className={`auth-feedback ${feedback.type}`} role="status">{feedback.text}</div>}
             <p className="auth-local-note">A sincronização é manual. Salvar envia a biblioteca local; restaurar substitui a biblioteca local pela cópia do Drive.</p>
-            <div className="drive-privacy-note">A conexão usa o Google Identity Services e guarda apenas um token temporário em memória. Ao recarregar a página, conecte novamente.</div>
+            <div className="drive-privacy-note">{isDesktop
+              ? 'A autorização abre no navegador padrão e retorna ao app. O MangaShelf guarda apenas um token temporário em memória; ao reabrir o app, conecte novamente.'
+              : 'A conexão usa o Google Identity Services e guarda apenas um token temporário em memória. Ao recarregar a página, conecte novamente.'}</div>
           </div>
         </section>
       </div>
