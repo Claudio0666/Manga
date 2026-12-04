@@ -124,7 +124,7 @@ const startLocalServer = () => new Promise((resolve, reject) => {
   server.listen(APP_PORT, APP_HOST, () => resolve(server));
 });
 
-const authorizeGoogleDrive = clientId => new Promise((resolve, reject) => {
+const authorizeGoogleDrive = (clientId, clientSecret) => new Promise((resolve, reject) => {
   const verifier = crypto.randomBytes(32).toString('base64url');
   const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
   const state = crypto.randomBytes(32).toString('base64url');
@@ -168,6 +168,7 @@ const authorizeGoogleDrive = clientId => new Promise((resolve, reject) => {
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({
           client_id: clientId,
+          ...(clientSecret ? { client_secret: clientSecret } : {}),
           code,
           code_verifier: verifier,
           grant_type: 'authorization_code',
@@ -287,7 +288,7 @@ const sendUpdateStatus = status => {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('mangashelf:update-status', status);
 };
 
-ipcMain.handle('mangashelf:connect-google-drive', async (event, clientId) => {
+ipcMain.handle('mangashelf:connect-google-drive', async (event, clientId, clientSecret) => {
   const senderUrl = event.senderFrame?.url;
   let senderOrigin = '';
   try {
@@ -300,7 +301,10 @@ ipcMain.handle('mangashelf:connect-google-drive', async (event, clientId) => {
   if (typeof clientId !== 'string' || !clientId.trim().endsWith('.apps.googleusercontent.com')) {
     throw new Error('Informe um Client ID OAuth válido do tipo Aplicativo para computador.');
   }
-  return authorizeGoogleDrive(clientId.trim());
+  if (clientSecret != null && (typeof clientSecret !== 'string' || clientSecret.length > 512)) {
+    throw new Error('O Client Secret informado é inválido.');
+  }
+  return authorizeGoogleDrive(clientId.trim(), typeof clientSecret === 'string' ? clientSecret.trim() : '');
 });
 
 ipcMain.handle('mangashelf:app-version', () => app.getVersion());
